@@ -39,11 +39,15 @@ import kotlin.math.roundToInt
 
 /**
  * Visualizzatore a zoom profondo pensato per il telecomando:
- *  - D-pad: spostamento con accelerazione progressiva (tocco breve = piccolo passo preciso);
- *  - OK breve: zoom ×2 animato; OK tenuto premuto: zoom continuo che accelera;
+ *  - D-pad: sposta il puntatore (al bordo sposta il quadro), con accelerazione progressiva;
+ *  - OK breve: zoom ×2 animato sul puntatore; OK tenuto premuto: zoom continuo che accelera;
  *  - programma su/giù tenuti premuti: zoom avanti/indietro continuo; INDIETRO: zoom out a scatti;
  *  - gamepad: levetta sinistra = spostamento analogico, grilletti/levetta destra = zoom.
  * Velocità in pixel-SCHERMO al secondo: la sensazione è identica a ogni livello di zoom.
+ *
+ * Puntatore: un anello semitrasparente che le frecce spostano sullo schermo; arrivato al bordo,
+ * spingendo ancora si sposta il quadro. Ogni zoom è centrato sul puntatore. Dopo qualche secondo
+ * fermo sparisce in dissolvenza e ricompare al primo tasto.
  *
  * Inquadratura: mai più piccola della vista d'insieme e, appena l'immagine supera lo schermo
  * in un asse, i bordi restano agganciati ai lati del televisore (niente fasce vuote zoomando
@@ -78,6 +82,14 @@ class DeepZoomView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? 
     private var frameNs = 0L
     private var frameScheduled = false
     private var fading = false
+
+    // ---- puntatore ----
+    private var curX = -1f; private var curY = -1f
+    private var cursorActiveAt = 0L
+    private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 3f; color = Color.WHITE }
+    private val ringShadow = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 7f; color = Color.BLACK }
+    private class ZoomAnim(val s0: Double, val s1: Double, val ax: Float, val ay: Float, val dur: Double) { var start = -1L }
+    private var zoomAnim: ZoomAnim? = null
 
     // ---- colore di sfondo dalle tinte dell'opera ----
     private class Ambient(val src: TileSource, val w: Int, val h: Int, val px: IntArray)
@@ -137,6 +149,8 @@ class DeepZoomView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? 
     private fun setCurrent(a: Artwork, s: TileSource) {
         cancelFlight()
         artwork = a; source = s
+        zoomAnim = null
+        if (width > 0) { curX = width / 2f; curY = height / 2f }
         listener?.onArtworkChanged(a)
         invalidate()
     }
@@ -165,6 +179,7 @@ class DeepZoomView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? 
 
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
         super.onSizeChanged(w, h, ow, oh)
+        if (curX < 0 || curX > w || curY > h) { curX = w / 2f; curY = h / 2f }
         if (ow == 0 && source != null) fitNow()
     }
 
@@ -189,6 +204,7 @@ class DeepZoomView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? 
         if (width == 0 || s == null) return
         val to = target.copy().also { constrain(it, s) }
         flightFrom.copyFrom(cam)
+        zoomAnim = null
         flight = Flight(flightFrom, to, width.toDouble(), speed, minDur, maxDur)
         flightStart = -1L          // fissato al primo vsync: il volo parte dal fotogramma successivo, senza salto
         flightDone = done
@@ -204,8 +220,43 @@ class DeepZoomView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? 
         flyTo(Cam(r.cx * s.width.toDouble(), r.cy * s.height.toDouble(), sc), speed, 0.35, maxDur, done)
     }
 
+    /** Zoom animato ×[factor] centrato sul puntatore; tocchi ripetuti si sommano. */
     fun zoomStep(factor: Double) {
-        flyTo(Cam(cam.cx, cam.cy, cam.scale * factor), speed = 1.6, minDur = 0.28, maxDur = 0.6)
+        val s = source ?: return
+        cancelFlight()
+        showCursor()
+        val from = zoomAnim?.s1 ?: cam.scale
+        val to = (from * factor).coerceIn(fitScale(s), maxScale())
+        zoomAnim = ZoomAnim(cam.scale, to, curX, curY, ZOOM_STEP_S)
+        zv = 0.0
+        schedule()
+    }
+
+    /** Cambia scala tenendo fermo il punto dell'immagine sotto (ax, ay) dello schermo. */
+    private fun zoomAt(newScale: Double, ax: Float, ay: Float) {
+        val ix = cam.cx + (ax - width / 2.0) / cam.scale
+        val iy = cam.cy + (ay - height / 2.0) / cam.scale
+        cam.scale = newScale
+        cam.cx = ix - (ax - width / 2.0) / newScale
+        cam.cy = iy - (ay - height / 2.0) / newScale
+    }
+
+    /** Sposta il puntatore; la parte di movimento oltre il bordo dello schermo sposta il quadro. */
+    private fun moveCursor(dx: Double, dy: Double) {
+        if (dx == 0.0 && dy == 0.0) return
+        if (curX < 0) { curX = width / 2f; curY = height / 2f }
+        val m = CURSOR_R + CURSOR_EDGE
+        val nx = curX + dx; val ny = curY + dy
+        val cx = nx.coerceIn(m.toDouble(), width - m.toDouble()); val cy = ny.coerceIn(m.toDouble(), height - m.toDouble())
+        curX = cx.toFloat(); curY = cy.toFloat()
+        cam.cx += (nx - cx) / cam.scale
+        cam.cy += (ny - cy) / cam.scale
+    }
+
+    private fun showCursor() {
+        cursorActiveAt = SystemClock.uptimeMillis()
+        if (curX < 0 && width > 0) { curX = width / 2f; curY = height / 2f }
+        invalidate()
     }
 
     fun home() = flyTo(fitCam(), speed = 1.4)
@@ -230,6 +281,7 @@ class DeepZoomView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? 
         if (e.action == KeyEvent.ACTION_DOWN) {
             if (e.repeatCount == 0 && !held.containsKey(c)) {
                 held[c] = SystemClock.uptimeMillis()
+                showCursor()
                 if (flight != null) cancelFlight()
                 listener?.onUserMoved()
                 schedule()
@@ -268,7 +320,7 @@ class DeepZoomView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? 
             val lt = e.getAxisValue(MotionEvent.AXIS_LTRIGGER).coerceAtLeast(e.getAxisValue(MotionEvent.AXIS_BRAKE))
             val rz = -dz(e.getAxisValue(MotionEvent.AXIS_RZ))
             axZoom = if (abs(rt - lt) > 0.05f) rt - lt else rz
-            if (axX != 0f || axY != 0f || axZoom != 0f) { cancelFlight(); listener?.onUserMoved() }
+            if (axX != 0f || axY != 0f || axZoom != 0f) { cancelFlight(); showCursor(); listener?.onUserMoved() }
             schedule()
             return true
         }
@@ -375,13 +427,20 @@ class DeepZoomView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? 
             zv *= exp(-dt / DECAY_ZOOM)
         }
 
-        cam.cx += vx * dt / cam.scale
-        cam.cy += vy * dt / cam.scale
-        cam.scale *= 2.0.pow(zv * dt)
+        zoomAnim?.let { z ->
+            if (z.start < 0) z.start = frameNs
+            val t = ((frameNs - z.start) / 1e9 / z.dur).coerceIn(0.0, 1.0)
+            val e = t * t * (3 - 2 * t)
+            zoomAt(exp(ln(z.s0) + (ln(z.s1) - ln(z.s0)) * e), z.ax, z.ay)
+            if (t >= 1.0) zoomAnim = null
+        }
+        moveCursor(vx * dt, vy * dt)
+        if (zv != 0.0) zoomAt(cam.scale * 2.0.pow(zv * dt), curX, curY)
         clamp()
 
         val moving = abs(vx) > 2 || abs(vy) > 2 || abs(zv) > 0.01 || held.isNotEmpty() ||
-            axX != 0f || axY != 0f || axZoom != 0f
+            axX != 0f || axY != 0f || axZoom != 0f || zoomAnim != null
+        if (held.isNotEmpty() || axX != 0f || axY != 0f || axZoom != 0f) cursorActiveAt = now
         if (!moving) { vx = 0.0; vy = 0.0; zv = 0.0 }
         return moving
     }
@@ -486,6 +545,7 @@ class DeepZoomView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? 
             min(s.width.toDouble(), (width - ox) / cam.scale), min(s.height.toDouble(), (height - oy) / cam.scale))
 
         drawSource(canvas, s, ox, oy, cam.scale, 255, 0f)
+        drawCursor(canvas)
 
         // invia le richieste solo se qualcosa è cambiato (camera o insieme richiesto)
         val sig = reqs.fold(17L) { acc, r -> acc * 31 + r.key.hashCode() }
@@ -572,6 +632,21 @@ class DeepZoomView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? 
         }
     }
 
+    /** Anello semitrasparente, pieno per CURSOR_IDLE_MS dall'ultimo tasto, poi in dissolvenza. */
+    private fun drawCursor(canvas: Canvas) {
+        if (cursorActiveAt == 0L || curX < 0) return
+        val idle = SystemClock.uptimeMillis() - cursorActiveAt
+        val a = when {
+            idle < CURSOR_IDLE_MS -> { postInvalidateDelayed(CURSOR_IDLE_MS - idle); 1f }
+            idle < CURSOR_IDLE_MS + CURSOR_FADE_MS -> { fading = true; 1f - (idle - CURSOR_IDLE_MS).toFloat() / CURSOR_FADE_MS }
+            else -> return
+        }
+        ringShadow.alpha = (90 * a).roundToInt()
+        ringPaint.alpha = (190 * a).roundToInt()
+        canvas.drawCircle(curX, curY, CURSOR_R, ringShadow)
+        canvas.drawCircle(curX, curY, CURSOR_R, ringPaint)
+    }
+
     /** Fattore di ingrandimento leggibile (1× = vista d'insieme). */
     fun zoomFactor(): Double = cam.scale / fitScale()
 
@@ -588,6 +663,11 @@ class DeepZoomView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? 
         private const val ZOOM_RAMP = 1.0
         private const val DECAY_PAN = 0.12       // inerzia al rilascio (s)
         private const val DECAY_ZOOM = 0.15
+        private const val CURSOR_R = 24f          // raggio dell'anello (px, interfaccia a 1080p)
+        private const val CURSOR_EDGE = 16f       // distanza minima dal bordo prima di spingere il quadro
+        private const val CURSOR_IDLE_MS = 2500L  // poi sparisce in dissolvenza
+        private const val CURSOR_FADE_MS = 600L
+        private const val ZOOM_STEP_S = 0.32      // durata dello zoom ×2 a scatto
         private const val AMBIENT_W = 32         // colonne della mappa dei colori
         private const val BG_DIM = 0.55f         // sfondo più scuro dell'opera
         private const val BG_FADE_S = 0.6        // costante di tempo della dissolvenza dello sfondo
