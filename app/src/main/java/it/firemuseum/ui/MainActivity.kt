@@ -92,6 +92,18 @@ class MainActivity : AppCompatActivity() {
         app.storage.refresh()
         storageLabel.text = app.storage.describe()
         adapter.notifyDataSetChanged()
+        app.lastViewedId?.let { id -> app.lastViewedId = null; selectArtwork(id) }
+    }
+
+    /** Di ritorno dal visualizzatore: scorre la griglia fino al quadro appena visto e gli dà il focus. */
+    private fun selectArtwork(id: String) {
+        val pos = adapter.items.indexOfFirst { it.id == id }
+        if (pos < 0) return
+        (grid.layoutManager as GridLayoutManager).scrollToPositionWithOffset(pos, grid.height / 3)
+        grid.post {
+            grid.findViewHolderForAdapterPosition(pos)?.itemView?.requestFocus()
+                ?: grid.postDelayed({ grid.findViewHolderForAdapterPosition(pos)?.itemView?.requestFocus() }, 120)
+        }
     }
 
     private fun chip(text: String, selected: Boolean = false, onClick: (TextView) -> Unit): TextView =

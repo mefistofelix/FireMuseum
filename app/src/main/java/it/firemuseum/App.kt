@@ -29,6 +29,8 @@ class App : Application() {
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     lateinit var settings: Settings; private set
+    /** Ultimo quadro aperto nel visualizzatore: la galleria lo seleziona quando torna in primo piano. */
+    @Volatile var lastViewedId: String? = null
     lateinit var storage: StorageManager; private set
     lateinit var net: Net; private set
     lateinit var tiles: SegmentCache; private set

@@ -33,7 +33,7 @@ App per **Amazon Fire TV** (e Android TV) che fa da museo a zoom infinito: puoi 
 | ⏩ / ⏪ | quadro successivo / precedente, con la didascalia in alto a sinistra |
 | INDIETRO | zoom out → (×2) torna alla galleria |
 | ⏯ | avvia / ferma lo slideshow |
-| ≡ MENU | info, scarica originale, preferiti, quadro successivo/precedente |
+| ≡ MENU | torna alla galleria con il quadro attuale selezionato · tenuto: info, scarica originale, preferiti |
 
 Il volume resta al televisore.
 

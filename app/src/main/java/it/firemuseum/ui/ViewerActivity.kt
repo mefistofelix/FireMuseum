@@ -29,7 +29,7 @@ import kotlinx.coroutines.launch
  *   frecce = muovi (tieni premuto = accelera) · OK = zoom ×2 (tieni = zoom continuo)
  *   programma su/giù = zoom avanti/indietro (tieni = continuo) · INDIETRO = zoom out / esci
  *   ⏩/⏪ = opera successiva/precedente (con didascalia) · ⏯ = slideshow
- *   MENU (≡) = menu azioni (info, preferiti, scarica originale…)
+ *   MENU (≡) = torna alla galleria sul quadro attuale · ≡ tenuto = menu azioni (info, preferiti, originale…)
  */
 class ViewerActivity : AppCompatActivity(), DeepZoomView.Listener {
 
@@ -49,6 +49,7 @@ class ViewerActivity : AppCompatActivity(), DeepZoomView.Listener {
     private var captionJob: Job? = null
     private var toastJob: Job? = null
     private var lastBack = 0L
+    private var menuDownAt = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -283,7 +284,15 @@ class ViewerActivity : AppCompatActivity(), DeepZoomView.Listener {
             return super.dispatchKeyEvent(e)
         }
         when (code) {
-            KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_INFO, KeyEvent.KEYCODE_BUTTON_Y -> {
+            // ≡ breve = torna alla galleria con il quadro attuale selezionato; ≡ tenuto = menu azioni
+            KeyEvent.KEYCODE_MENU -> {
+                if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) menuDownAt = e.eventTime
+                if (e.action == KeyEvent.ACTION_UP) {
+                    if (e.eventTime - menuDownAt >= MENU_LONG_MS) openMenu() else finish()
+                }
+                return true
+            }
+            KeyEvent.KEYCODE_INFO, KeyEvent.KEYCODE_BUTTON_Y -> {
                 if (e.action == KeyEvent.ACTION_UP) openMenu(); return true
             }
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_BUTTON_X -> {
@@ -316,6 +325,7 @@ class ViewerActivity : AppCompatActivity(), DeepZoomView.Listener {
 
     override fun onPause() {
         super.onPause()
+        zoom.artwork?.let { app.lastViewedId = it.id }      // la galleria lo seleziona al ritorno
         slideshow.stop()
         app.blobs.flush()
     }
@@ -324,5 +334,6 @@ class ViewerActivity : AppCompatActivity(), DeepZoomView.Listener {
         const val EXTRA_ID = "id"
         const val EXTRA_LIST = "list"
         const val EXTRA_MODE = "mode"
+        private const val MENU_LONG_MS = 600L
     }
 }
