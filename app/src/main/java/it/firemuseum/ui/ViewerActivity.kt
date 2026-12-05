@@ -312,7 +312,11 @@ class ViewerActivity : AppCompatActivity(), DeepZoomView.Listener {
                 if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) step(false); return true
             }
         }
-        if (zoom.handleKey(e)) { lifecycleScope.launch { hudRefresh() }; return true }
+        if (zoom.handleKey(e)) {
+            // subito e di nuovo a zoom animato concluso, così l'indicatore mostra il valore finale
+            lifecycleScope.launch { hudRefresh(); delay(450); hudRefresh() }
+            return true
+        }
         return super.dispatchKeyEvent(e)
     }
 

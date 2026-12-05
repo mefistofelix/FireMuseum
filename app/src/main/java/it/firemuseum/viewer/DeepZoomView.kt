@@ -280,7 +280,7 @@ class DeepZoomView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? 
         if (!ours) return false
         if (e.action == KeyEvent.ACTION_DOWN) {
             if (e.repeatCount == 0 && !held.containsKey(c)) {
-                held[c] = SystemClock.uptimeMillis()
+                held[c] = e.downTime            // orario dell'evento: un ritardo dell'interfaccia non trasforma un tocco in pressione lunga
                 showCursor()
                 if (flight != null) cancelFlight()
                 listener?.onUserMoved()
@@ -290,15 +290,15 @@ class DeepZoomView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? 
         }
         if (e.action == KeyEvent.ACTION_UP) {
             val down = held.remove(c) ?: return true
-            val dur = SystemClock.uptimeMillis() - down
+            val dur = e.eventTime - down
             if (c in panKeys && dur < TAP_MS) {
-                // passo breve e preciso: ~1/8 di schermo con decadimento morbido
+                // passo breve e preciso: ~1/8 di schermo con decadimento morbido; tocchi rapidi si sommano
                 val step = NUDGE * height * app.settings.speed / DECAY_PAN
                 when (c) {
-                    KeyEvent.KEYCODE_DPAD_LEFT -> vx = -step
-                    KeyEvent.KEYCODE_DPAD_RIGHT -> vx = step
-                    KeyEvent.KEYCODE_DPAD_UP -> vy = -step
-                    KeyEvent.KEYCODE_DPAD_DOWN -> vy = step
+                    KeyEvent.KEYCODE_DPAD_LEFT -> vx = min(vx, 0.0) - step
+                    KeyEvent.KEYCODE_DPAD_RIGHT -> vx = max(vx, 0.0) + step
+                    KeyEvent.KEYCODE_DPAD_UP -> vy = min(vy, 0.0) - step
+                    KeyEvent.KEYCODE_DPAD_DOWN -> vy = max(vy, 0.0) + step
                 }
                 schedule()
             }
