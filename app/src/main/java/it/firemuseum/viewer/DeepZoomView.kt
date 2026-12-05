@@ -40,13 +40,13 @@ import kotlin.math.roundToInt
 /**
  * Visualizzatore a zoom profondo pensato per il telecomando:
  *  - D-pad: sposta il puntatore (al bordo sposta il quadro), con accelerazione progressiva;
- *  - OK breve: zoom ×2 animato sul puntatore; OK tenuto premuto: zoom continuo che accelera;
+ *  - OK breve: zoom ×2 animato sul puntatore, che porta il punto scelto verso il centro; OK tenuto premuto: zoom continuo che accelera;
  *  - programma su/giù tenuti premuti: zoom avanti/indietro continuo; INDIETRO: zoom out a scatti;
  *  - gamepad: levetta sinistra = spostamento analogico, grilletti/levetta destra = zoom.
  * Velocità in pixel-SCHERMO al secondo: la sensazione è identica a ogni livello di zoom.
  *
  * Puntatore: un anello semitrasparente che le frecce spostano sullo schermo; arrivato al bordo,
- * spingendo ancora si sposta il quadro. Ogni zoom è centrato sul puntatore. Dopo qualche secondo
+ * spingendo ancora si sposta il quadro. Ingrandendo, il punto sotto il puntatore viene portato verso il centro dello schermo. Dopo qualche secondo
  * fermo sparisce in dissolvenza e ricompare al primo tasto.
  *
  * Inquadratura: mai più piccola della vista d'insieme e, appena l'immagine supera lo schermo
@@ -88,7 +88,9 @@ class DeepZoomView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? 
     private var cursorActiveAt = 0L
     private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 3f; color = Color.WHITE }
     private val ringShadow = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 7f; color = Color.BLACK }
-    private class ZoomAnim(val s0: Double, val s1: Double, val ax: Float, val ay: Float, val dur: Double) { var start = -1L }
+    /** Zoom animato: il punto (ix, iy) dell'immagine parte da (ax, ay) sullo schermo e, se [toCenter], arriva al centro. */
+    private class ZoomAnim(val s0: Double, val s1: Double, val ix: Double, val iy: Double, val ax: Float, val ay: Float,
+                           val toCenter: Boolean, val dur: Double) { var start = -1L }
     private var zoomAnim: ZoomAnim? = null
 
     // ---- colore di sfondo dalle tinte dell'opera ----
@@ -220,25 +222,38 @@ class DeepZoomView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? 
         flyTo(Cam(r.cx * s.width.toDouble(), r.cy * s.height.toDouble(), sc), speed, 0.35, maxDur, done)
     }
 
-    /** Zoom animato ×[factor] centrato sul puntatore; tocchi ripetuti si sommano. */
+    /**
+     * Zoom animato ×[factor] sul punto indicato dal puntatore; tocchi ripetuti si sommano.
+     * Ingrandendo, quel punto viene portato anche verso il centro dello schermo (fin dove i bordi
+     * dell'opera lo permettono) e il puntatore lo segue: si sceglie dove guardare e ci si arriva.
+     * Rimpicciolendo il punto resta fermo sotto il puntatore.
+     */
     fun zoomStep(factor: Double) {
         val s = source ?: return
         cancelFlight()
         showCursor()
-        val from = zoomAnim?.s1 ?: cam.scale
+        val prev = zoomAnim
+        val from = prev?.s1 ?: cam.scale
         val to = (from * factor).coerceIn(fitScale(s), maxScale())
-        zoomAnim = ZoomAnim(cam.scale, to, curX, curY, ZOOM_STEP_S)
+        val ix = prev?.ix ?: (cam.cx + (curX - width / 2.0) / cam.scale)
+        val iy = prev?.iy ?: (cam.cy + (curY - height / 2.0) / cam.scale)
+        zoomAnim = ZoomAnim(cam.scale, to, ix, iy, curX, curY, factor > 1.0, ZOOM_STEP_S)
         zv = 0.0
         schedule()
     }
 
-    /** Cambia scala tenendo fermo il punto dell'immagine sotto (ax, ay) dello schermo. */
-    private fun zoomAt(newScale: Double, ax: Float, ay: Float) {
-        val ix = cam.cx + (ax - width / 2.0) / cam.scale
-        val iy = cam.cy + (ay - height / 2.0) / cam.scale
-        cam.scale = newScale
-        cam.cx = ix - (ax - width / 2.0) / newScale
-        cam.cy = iy - (ay - height / 2.0) / newScale
+    /** Mette il punto (ix, iy) dell'immagine nella posizione (px, py) dello schermo alla scala data. */
+    private fun placeAt(ix: Double, iy: Double, scale: Double, px: Double, py: Double) {
+        cam.scale = scale
+        cam.cx = ix - (px - width / 2.0) / scale
+        cam.cy = iy - (py - height / 2.0) / scale
+    }
+
+    /** Dopo i vincoli dei bordi, rimette il puntatore esattamente sul punto (ix, iy) dell'immagine. */
+    private fun cursorOn(ix: Double, iy: Double) {
+        val m = (CURSOR_R + CURSOR_EDGE).toDouble()
+        curX = ((ix - cam.cx) * cam.scale + width / 2.0).coerceIn(m, width - m).toFloat()
+        curY = ((iy - cam.cy) * cam.scale + height / 2.0).coerceIn(m, height - m).toFloat()
     }
 
     /** Sposta il puntatore; la parte di movimento oltre il bordo dello schermo sposta il quadro. */
@@ -431,11 +446,23 @@ class DeepZoomView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? 
             if (z.start < 0) z.start = frameNs
             val t = ((frameNs - z.start) / 1e9 / z.dur).coerceIn(0.0, 1.0)
             val e = t * t * (3 - 2 * t)
-            zoomAt(exp(ln(z.s0) + (ln(z.s1) - ln(z.s0)) * e), z.ax, z.ay)
+            val k = if (z.toCenter) e else 0.0
+            placeAt(z.ix, z.iy, exp(ln(z.s0) + (ln(z.s1) - ln(z.s0)) * e),
+                z.ax + (width / 2.0 - z.ax) * k, z.ay + (height / 2.0 - z.ay) * k)
+            constrain(cam, src)
+            cursorOn(z.ix, z.iy)
             if (t >= 1.0) zoomAnim = null
         }
         moveCursor(vx * dt, vy * dt)
-        if (zv != 0.0) zoomAt(cam.scale * 2.0.pow(zv * dt), curX, curY)
+        if (zv != 0.0) {
+            val ix = cam.cx + (curX - width / 2.0) / cam.scale
+            val iy = cam.cy + (curY - height / 2.0) / cam.scale
+            // ingrandendo, il punto scivola verso il centro (a metà strada per ogni raddoppio)
+            val k = if (zv > 0) 1 - 2.0.pow(-zv * dt) else 0.0
+            placeAt(ix, iy, cam.scale * 2.0.pow(zv * dt), curX + (width / 2.0 - curX) * k, curY + (height / 2.0 - curY) * k)
+            constrain(cam, src)
+            cursorOn(ix, iy)
+        }
         clamp()
 
         val moving = abs(vx) > 2 || abs(vy) > 2 || abs(zv) > 0.01 || held.isNotEmpty() ||

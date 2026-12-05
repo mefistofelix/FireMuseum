@@ -28,7 +28,7 @@ App per **Amazon Fire TV** (e Android TV) che fa da museo a zoom infinito: puoi 
 | Tasto | Azione |
 |---|---|
 | ◀ ▲ ▼ ▶ | muovono il **puntatore** (anello che sparisce da solo); al bordo dello schermo spingono il quadro · tenuto = **accelera** |
-| OK | tocco = zoom ×2 sul puntatore · tenuto = **zoom continuo che accelera** sul puntatore |
+| OK | tocco = zoom ×2 sul puntatore, che porta il punto scelto **verso il centro** · tenuto = **zoom continuo che accelera** e centra il punto |
 | programma su / giù | zoom avanti / indietro (tocco ×2, tenuto continuo) |
 | ⏩ / ⏪ | quadro successivo / precedente, con la didascalia in alto a sinistra |
 | INDIETRO | zoom out → (×2) torna alla galleria |
